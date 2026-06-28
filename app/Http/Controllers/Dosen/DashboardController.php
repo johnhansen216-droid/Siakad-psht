@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\DetailKrs;
 use App\Models\Jadwal;
 use App\Models\Nilai;
+use App\Models\TahunAkademik;
 use Carbon\Carbon;
 
 class DashboardController extends Controller
@@ -37,6 +38,27 @@ class DashboardController extends Controller
             ->where('nilai_akhir', 0.00)
             ->count();
 
-        return view('dosen.dashboard', compact('jadwalHariIni', 'totalJadwal', 'totalMahasiswa', 'belumDinilai'));
+        $jadwalPerHari = Jadwal::where('dosen_id', $dosen->id)
+            ->selectRaw('hari, COUNT(*) as count')
+            ->groupBy('hari')
+            ->pluck('count', 'hari');
+
+        $hariUrut = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+        $jadwalChart = collect($hariUrut)->map(fn ($h) => [
+            'label' => $h,
+            'count' => $jadwalPerHari[$h] ?? 0,
+        ]);
+
+        $taAktif = TahunAkademik::where('status', 'Aktif')->first();
+        $totalSksDiajar = Jadwal::with('mataKuliah')
+            ->where('dosen_id', $dosen->id)
+            ->when($taAktif, fn ($q) => $q->where('tahun_akademik_id', $taAktif->id))
+            ->get()
+            ->sum(fn ($j) => $j->mataKuliah?->sks ?? 0);
+
+        return view('dosen.dashboard', compact(
+            'jadwalHariIni', 'totalJadwal', 'totalMahasiswa', 'belumDinilai',
+            'jadwalChart', 'totalSksDiajar',
+        ));
     }
 }

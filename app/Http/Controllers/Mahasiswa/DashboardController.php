@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\DetailKrs;
 use App\Models\Krs;
 use App\Models\Nilai;
+use App\Models\TahunAkademik;
 
 class DashboardController extends Controller
 {
@@ -33,25 +34,61 @@ class DashboardController extends Controller
             $statusKrs = 'Aktif';
         }
 
-        $nilai = Nilai::with('jadwal.mataKuliah')
+        $nilai = Nilai::with('jadwal.mataKuliah', 'jadwal.tahunAkademik')
             ->where('mahasiswa_id', $mahasiswa->id)
             ->get();
 
         $ipk = 0;
-        if ($nilai->isNotEmpty()) {
-            $totalBobot = 0;
-            $totalSksNilai = 0;
-            $bobot = ['A' => 4, 'AB' => 3.5, 'B' => 3, 'BC' => 2.5, 'C' => 2, 'CD' => 1.5, 'D' => 1, 'E' => 0];
+        $totalBobot = 0;
+        $totalSksNilai = 0;
+        $bobot = ['A' => 4, 'AB' => 3.5, 'B' => 3, 'BC' => 2.5, 'C' => 2, 'CD' => 1.5, 'D' => 1, 'E' => 0];
 
+        if ($nilai->isNotEmpty()) {
             foreach ($nilai as $n) {
                 $sks = $n->jadwal?->mataKuliah?->sks ?? 0;
                 $totalBobot += ($bobot[$n->nilai_huruf] ?? 0) * $sks;
                 $totalSksNilai += $sks;
             }
-
             $ipk = $totalSksNilai > 0 ? round($totalBobot / $totalSksNilai, 2) : 0;
         }
 
-        return view('mahasiswa.dashboard', compact('totalSks', 'totalMatkul', 'statusKrs', 'ipk'));
+        $ipPerSemester = Nilai::with('jadwal.tahunAkademik')
+            ->where('mahasiswa_id', $mahasiswa->id)
+            ->get()
+            ->groupBy(fn ($n) => $n->jadwal?->tahun_akademik_id)
+            ->map(function ($nilaiList, $taId) use ($bobot) {
+                $ta = TahunAkademik::find($taId);
+                $semBobot = 0;
+                $semSks = 0;
+                foreach ($nilaiList as $n) {
+                    $sks = $n->jadwal?->mataKuliah?->sks ?? 0;
+                    $semBobot += ($bobot[$n->nilai_huruf] ?? 0) * $sks;
+                    $semSks += $sks;
+                }
+                $ip = $semSks > 0 ? round($semBobot / $semSks, 2) : 0;
+
+                return [
+                    'label' => $ta ? $ta->tahun.' '.$ta->semester : 'TA #'.$taId,
+                    'ip' => $ip,
+                ];
+            })->values();
+
+        $distribusiNilai = $nilai->groupBy('nilai_huruf')
+            ->map(fn ($items, $huruf) => ['label' => $huruf, 'count' => $items->count()])
+            ->values();
+
+        $jadwalSemester = collect();
+        if ($krsAktif) {
+            $jadwalSemester = DetailKrs::with('jadwal.mataKuliah', 'jadwal.dosen')
+                ->where('krs_id', $krsAktif->id)
+                ->get()
+                ->map(fn ($d) => $d->jadwal)
+                ->filter();
+        }
+
+        return view('mahasiswa.dashboard', compact(
+            'totalSks', 'totalMatkul', 'statusKrs', 'ipk',
+            'ipPerSemester', 'distribusiNilai', 'jadwalSemester',
+        ));
     }
 }
